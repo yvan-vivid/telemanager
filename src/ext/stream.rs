@@ -38,19 +38,21 @@ impl<I, E, T: Stream<Item = Result<I, E>> + Sized> IncreasingOk for T {
         self,
         f: F,
     ) -> impl ResultStream<Self::Item, Self::Error> {
-        let x = self.scan(C::default(), move |lb_id, m| match m {
-            Ok(item) => {
-                let id = f(&item);
-                if id > *lb_id {
-                    *lb_id = id;
-                    ready(Some(Some(Ok(item))))
-                } else {
-                    ready(Some(None))
+        self.scan(C::default(), move |lb_id, m| {
+            ready(Some(match m {
+                Ok(item) => {
+                    let id = f(&item);
+                    if id > *lb_id {
+                        *lb_id = id;
+                        Some(Ok(item))
+                    } else {
+                        None
+                    }
                 }
-            }
-            Err(e) => ready(Some(Some(Err(e)))),
-        });
-        x.filter_map(|x| async { x })
+                Err(e) => Some(Err(e)),
+            }))
+        })
+        .filter_map(|x| async { x })
     }
 }
 

@@ -6,13 +6,19 @@ use thiserror::Error;
 #[derive(Error, Debug)]
 pub enum AuthorizerError {
     #[error("Sign in error: {0}")]
-    SignIn(#[from] SignInError),
+    SignIn(Box<SignInError>),
 
     #[error("Telegram API error: {0}")]
     TelegramApiError(#[from] InvocationError),
 
     #[error("Inquire error: {0}")]
     Inquire(#[from] inquire::InquireError),
+}
+
+impl From<SignInError> for AuthorizerError {
+    fn from(value: SignInError) -> Self {
+        Self::SignIn(Box::new(value))
+    }
 }
 
 pub type Result<T, Error = AuthorizerError> = std::result::Result<T, Error>;

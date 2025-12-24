@@ -1,10 +1,9 @@
+use std::future::ready;
+
 use derive_more::Constructor;
 use futures::{Stream, StreamExt, TryStreamExt, stream};
 use grammers_client::{Client, InvocationError, UpdatesConfiguration, types::Update};
-use grammers_session::{
-    defs::{PeerAuth, PeerRef},
-    updates::UpdatesLike,
-};
+use grammers_session::{defs::PeerRef, updates::UpdatesLike};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::{
@@ -38,13 +37,8 @@ impl Telegram<'_> {
         &self,
         peer: PeerId,
     ) -> impl Stream<Item = Result<Message, InvocationError>> {
-        let peer_ref = PeerRef {
-            id: peer.into(),
-            auth: PeerAuth::default(),
-        };
-
         self.client
-            .iter_messages(peer_ref)
+            .iter_messages(PeerRef::from(peer))
             .try_stream()
             .map_ok(Into::into)
     }
@@ -58,18 +52,24 @@ impl Telegram<'_> {
     pub fn stream_updates(
         &self,
         updates: UnboundedReceiver<UpdatesLike>,
+        peer: PeerId,
     ) -> impl Stream<Item = Result<Message, InvocationError>> {
         self.client
             .stream_updates(updates, self.update_config())
             .try_stream()
-            .try_filter_map(|update| async move {
-                Ok(if let Update::NewMessage(message) = update {
-                    Some(message)
+            .try_filter_map(move |update| {
+                let p = peer.clone();
+                ready(Ok(if let Update::NewMessage(message) = update {
+                    let message = Message::from(message);
+                    if message.dialog_id == p {
+                        Some(message)
+                    } else {
+                        None
+                    }
                 } else {
                     None
-                })
+                }))
             })
-            .map_ok(Into::into)
     }
 
     pub async fn running_history(
@@ -77,9 +77,9 @@ impl Telegram<'_> {
         updates: UnboundedReceiver<UpdatesLike>,
         peer: PeerId,
     ) -> Result<impl Stream<Item = Result<Message, InvocationError>>, InvocationError> {
-        let history = self.get_ordered_history(peer).await?;
+        let history = self.get_ordered_history(peer.clone()).await?;
         let live = stream::iter(history.into_iter().map(Result::Ok));
-        let running = live.chain(self.stream_updates(updates));
+        let running = live.chain(self.stream_updates(updates, peer));
         Ok(running.increasing_ok(|m| m.id.clone()))
     }
 }
